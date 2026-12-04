@@ -36,14 +36,6 @@ struct CGSSpaceMask: OptionSet {
 @_silgen_name("CGSMainConnectionID")
 func CGSMainConnectionID() -> CGSConnectionID
 
-@_silgen_name("CGSCopyConnectionProperty")
-func CGSCopyConnectionProperty(
-    _ cid: CGSConnectionID,
-    _ targetCID: CGSConnectionID,
-    _ key: CFString,
-    _ outValue: inout Unmanaged<CFTypeRef>?
-) -> CGError
-
 @_silgen_name("CGSSetConnectionProperty")
 func CGSSetConnectionProperty(
     _ cid: CGSConnectionID,
@@ -51,14 +43,6 @@ func CGSSetConnectionProperty(
     _ key: CFString,
     _ value: CFTypeRef
 ) -> CGError
-
-// MARK: - CGSEvent Functions
-
-@_silgen_name("CGSEventIsAppUnresponsive")
-func CGSEventIsAppUnresponsive(
-    _ cid: CGSConnectionID,
-    _ psn: inout ProcessSerialNumber
-) -> Bool
 
 // MARK: - CGSSpace Functions
 

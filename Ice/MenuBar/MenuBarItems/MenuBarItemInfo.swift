@@ -11,12 +11,6 @@ struct MenuBarItemInfo: Hashable, CustomStringConvertible {
     /// The title of the item.
     let title: String
 
-    /// A Boolean value that indicates whether the item is within the
-    /// "Special" namespace.
-    var isSpecial: Bool {
-        namespace == .special
-    }
-
     var description: String {
         namespace.rawValue + ":" + title
     }
@@ -48,13 +42,6 @@ extension MenuBarItemInfo {
     static let hiddenControlItem = MenuBarItemInfo(
         namespace: .ice,
         title: ControlItem.Identifier.hidden.rawValue
-    )
-
-    /// Information for an item that represents the control item for the
-    /// always-hidden section.
-    static let alwaysHiddenControlItem = MenuBarItemInfo(
-        namespace: .ice,
-        title: ControlItem.Identifier.alwaysHidden.rawValue
     )
 
     /// Information for the "Clock" item.
@@ -93,52 +80,13 @@ extension MenuBarItemInfo {
         namespace: .controlCenter,
         title: "MusicRecognition"
     )
-
-    /// Information for a special item that indicates the location where
-    /// new menu bar items should appear.
-    static let newItems = MenuBarItemInfo(
-        namespace: .special,
-        title: "NewItems"
-    )
-}
-
-// MARK: MenuBarItemInfo: Codable
-extension MenuBarItemInfo: Codable {
-    init(from decoder: any Decoder) throws {
-        let container = try decoder.singleValueContainer()
-        let string = try container.decode(String.self)
-        let components = string.components(separatedBy: ":")
-        let count = components.count
-        if count > 2 {
-            self.namespace = Namespace(components[0])
-            self.title = components[1...].joined(separator: ":")
-        } else if count == 2 {
-            self.namespace = Namespace(components[0])
-            self.title = components[1]
-        } else if count == 1 {
-            self.namespace = Namespace(components[0])
-            self.title = ""
-        } else {
-            throw DecodingError.dataCorrupted(
-                DecodingError.Context(
-                    codingPath: container.codingPath,
-                    debugDescription: "Missing namespace component"
-                )
-            )
-        }
-    }
-
-    func encode(to encoder: any Encoder) throws {
-        var container = encoder.singleValueContainer()
-        try container.encode([namespace.rawValue, title].joined(separator: ":"))
-    }
 }
 
 // MARK: - MenuBarItemInfo.Namespace
 
 extension MenuBarItemInfo {
     /// A type that represents a menu bar item namespace.
-    struct Namespace: Codable, Hashable, RawRepresentable, CustomStringConvertible {
+    struct Namespace: Hashable, RawRepresentable, CustomStringConvertible {
         /// Private representation of a namespace.
         private enum Kind {
             case null
@@ -204,16 +152,13 @@ extension MenuBarItemInfo {
 // MARK: MenuBarItemInfo.Namespace Constants
 extension MenuBarItemInfo.Namespace {
     /// The namespace for menu bar items owned by Ice.
-    static let ice = Self(Constants.bundleIdentifier)
+    static let ice = Self(Configuration.bundleIdentifier)
 
     /// The namespace for menu bar items owned by Control Center.
     static let controlCenter = Self("com.apple.controlcenter")
 
     /// The namespace for menu bar items owned by the System UI Server.
     static let systemUIServer = Self("com.apple.systemuiserver")
-
-    /// The namespace for special items.
-    static let special = Self("Special")
 
     /// The null namespace.
     static let null = Self(kind: .null)

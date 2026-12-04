@@ -28,23 +28,6 @@ extension Bridging {
         }
     }
 
-    /// Returns the value for the given key in the current connection to the window server.
-    ///
-    /// - Parameter key: A key associated with the current connection to the window server.
-    /// - Returns: The value associated with `key` in the current connection to the window server.
-    static func getConnectionProperty(forKey key: String) -> Any? {
-        var value: Unmanaged<CFTypeRef>?
-        let result = CGSCopyConnectionProperty(
-            CGSMainConnectionID(),
-            CGSMainConnectionID(),
-            key as CFString,
-            &value
-        )
-        if result != .success {
-            Logger.bridging.error("CGSCopyConnectionProperty failed with error \(result.logString)")
-        }
-        return value?.takeRetainedValue()
-    }
 }
 
 // MARK: - CGSWindow
@@ -162,16 +145,6 @@ extension Bridging {
         static let activeSpace = WindowListOption(rawValue: 1 << 2)
     }
 
-    /// The total number of windows.
-    static var windowCount: Int {
-        getWindowCount()
-    }
-
-    /// The number of windows currently on-screen.
-    static var onScreenWindowCount: Int {
-        getOnScreenWindowCount()
-    }
-
     /// Returns a list of window identifiers using the given options.
     ///
     /// - Parameter option: Options that filter the returned list.
@@ -243,31 +216,6 @@ extension Bridging {
     static func isSpaceFullscreen(_ spaceID: CGSSpaceID) -> Bool {
         let type = CGSSpaceGetType(CGSMainConnectionID(), spaceID)
         return type == .fullscreen
-    }
-}
-
-// MARK: - Process Responsivity
-
-extension Bridging {
-    /// Constants that indicate the responsivity of an app.
-    enum Responsivity {
-        case responsive, unresponsive, unknown
-    }
-
-    /// Returns the responsivity of the given process.
-    ///
-    /// - Parameter pid: The Unix process identifier of the process to check.
-    static func responsivity(for pid: pid_t) -> Responsivity {
-        var psn = ProcessSerialNumber()
-        let result = GetProcessForPID(pid, &psn)
-        guard result == noErr else {
-            Logger.bridging.error("GetProcessForPID failed with error \(result)")
-            return .unknown
-        }
-        if CGSEventIsAppUnresponsive(CGSMainConnectionID(), &psn) {
-            return .unresponsive
-        }
-        return .responsive
     }
 }
 

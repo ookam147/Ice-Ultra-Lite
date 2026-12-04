@@ -3,335 +3,304 @@
 //  Ice
 //
 
-import Combine
-import SwiftUI
+import Cocoa
 
 /// A panel that contains the menu bar search interface.
+///
+/// A panel only lives while search is open. Its views, rows and icons
+/// are released when it closes.
 final class MenuBarSearchPanel: NSPanel {
+    private enum Row {
+        case header(String)
+        case item(MenuBarItem, title: String)
+
+        var identity: MenuBarSearchIdentity? {
+            if case .item(let item, _) = self {
+                return item.searchIdentity
+            }
+            return nil
+        }
+    }
+
+    private enum CellIdentifier {
+        static let header = NSUserInterfaceItemIdentifier("Header")
+        static let item = NSUserInterfaceItemIdentifier("Item")
+        static let row = NSUserInterfaceItemIdentifier("Row")
+    }
+
     /// The default screen to show the panel on.
     static var defaultScreen: NSScreen? {
         NSScreen.screenWithMouse ?? NSScreen.main
     }
 
-    /// The shared app state.
-    private weak var appState: AppState?
+    private let itemManager: MenuBarItemManager
+    private let onClose: () -> Void
 
-    private var refreshTask: Task<Void, Never>?
+    private let searchField = NSSearchField()
+    private let tableView = NSTableView()
+    private let emptyLabel = NSTextField(wrappingLabelWithString: "没有匹配的菜单栏项目\n无法识别名称的系统项目不会显示在搜索中。")
+    private let openButton = NSButton(title: "打开所选项目", target: nil, action: nil)
 
-    /// Storage for internal observers.
-    private var cancellables = Set<AnyCancellable>()
+    private var rows = [Row]()
+    private var icons = [pid_t: NSImage]()
+    private var isClosed = false
 
-    /// Monitor for mouse down events.
-    private lazy var mouseDownMonitor = UniversalEventMonitor(
+    /// Monitor for mouse down events outside the panel.
+    private lazy var mouseDownMonitor = EventMonitor(
         mask: [.leftMouseDown, .rightMouseDown, .otherMouseDown]
-    ) { [weak self, weak appState] event in
-        guard
-            let self,
-            let appState,
-            event.window !== self
-        else {
-            return event
-        }
-        if !appState.itemManager.isMovingItem {
-            close()
-        }
-        return event
-    }
-
-    /// Monitor for key down events.
-    private lazy var keyDownMonitor = UniversalEventMonitor(
-        mask: [.keyDown]
     ) { [weak self] event in
-        if let editor = self?.firstResponder as? NSTextView, editor.hasMarkedText() {
-            return event
+        guard let self, event.window !== self, !self.itemManager.isMovingItem else {
+            return
         }
-        if KeyCode(rawValue: Int(event.keyCode)) == .escape {
-            self?.close()
-            return nil
-        }
-        return event
+        self.close()
     }
 
     /// Overridden to always be `true`.
     override var canBecomeKey: Bool { true }
 
-    /// Creates a menu bar search panel with the given app state.
-    init(appState: AppState?) {
+    private var selectedIdentity: MenuBarSearchIdentity? {
+        rows.indices.contains(tableView.selectedRow) ? rows[tableView.selectedRow].identity : nil
+    }
+
+    /// Creates a menu bar search panel.
+    ///
+    /// - Parameters:
+    ///   - itemManager: The manager that provides and opens menu bar items.
+    ///   - onClose: A closure to perform when the panel closes.
+    init(itemManager: MenuBarItemManager, onClose: @escaping () -> Void) {
+        self.itemManager = itemManager
+        self.onClose = onClose
         super.init(
-            contentRect: .zero,
+            contentRect: CGRect(x: 0, y: 0, width: 600, height: 400),
             styleMask: [.titled, .fullSizeContentView, .nonactivatingPanel, .utilityWindow, .hudWindow],
             backing: .buffered,
-            defer: false
+            defer: true
         )
-        self.appState = appState
+        self.isReleasedWhenClosed = false
         self.titlebarAppearsTransparent = true
         self.isMovableByWindowBackground = false
         self.animationBehavior = .none
         self.isFloatingPanel = true
         self.level = .floating
         self.collectionBehavior = [.fullScreenAuxiliary, .ignoresCycle, .moveToActiveSpace]
-        configureCancellables()
+        self.appearance = NSApp.effectiveAppearance
+        configureContent()
     }
 
-    /// Configures the internal observers for the panel.
-    private func configureCancellables() {
-        var c = Set<AnyCancellable>()
+    private func configureContent() {
+        searchField.placeholderString = "搜索菜单栏项目…"
+        searchField.font = .preferredFont(forTextStyle: .title3)
+        searchField.controlSize = .large
+        searchField.delegate = self
 
-        NSApp.publisher(for: \.effectiveAppearance)
-            .sink { [weak self] effectiveAppearance in
-                self?.appearance = effectiveAppearance
-            }
-            .store(in: &c)
+        let column = NSTableColumn(identifier: CellIdentifier.item)
+        column.resizingMask = .autoresizingMask
+        tableView.addTableColumn(column)
+        tableView.headerView = nil
+        tableView.style = .inset
+        tableView.backgroundColor = .clear
+        tableView.rowHeight = 32
+        tableView.intercellSpacing = CGSize(width: 0, height: 2)
+        tableView.floatsGroupRows = false
+        tableView.allowsEmptySelection = true
+        tableView.allowsMultipleSelection = false
+        tableView.dataSource = self
+        tableView.delegate = self
+        tableView.target = self
+        tableView.action = #selector(rowClicked)
 
-        // Close the panel when the active space changes, or when the screen parameters change.
-        Publishers.Merge(
-            NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.activeSpaceDidChangeNotification),
-            NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)
-        )
-        .sink { [weak self] _ in
-            self?.close()
+        let scrollView = NSScrollView()
+        scrollView.documentView = tableView
+        scrollView.hasVerticalScroller = true
+        scrollView.drawsBackground = false
+
+        emptyLabel.alignment = .center
+        emptyLabel.textColor = .secondaryLabelColor
+        emptyLabel.isHidden = true
+
+        openButton.target = self
+        openButton.action = #selector(openSelection)
+        openButton.keyEquivalent = "\r"
+
+        let topDivider = NSBox()
+        topDivider.boxType = .separator
+        let bottomDivider = NSBox()
+        bottomDivider.boxType = .separator
+
+        let content = NSView()
+        for view in [searchField, topDivider, scrollView, emptyLabel, bottomDivider, openButton] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            content.addSubview(view)
         }
-        .store(in: &c)
+        NSLayoutConstraint.activate([
+            searchField.topAnchor.constraint(equalTo: content.topAnchor, constant: 16),
+            searchField.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 16),
+            searchField.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -16),
 
-        cancellables = c
+            topDivider.topAnchor.constraint(equalTo: searchField.bottomAnchor, constant: 16),
+            topDivider.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            topDivider.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+
+            scrollView.topAnchor.constraint(equalTo: topDivider.bottomAnchor),
+            scrollView.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            scrollView.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            scrollView.bottomAnchor.constraint(equalTo: bottomDivider.topAnchor),
+
+            emptyLabel.centerXAnchor.constraint(equalTo: scrollView.centerXAnchor),
+            emptyLabel.centerYAnchor.constraint(equalTo: scrollView.centerYAnchor),
+            emptyLabel.widthAnchor.constraint(lessThanOrEqualTo: scrollView.widthAnchor, constant: -40),
+
+            bottomDivider.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            bottomDivider.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            bottomDivider.bottomAnchor.constraint(equalTo: openButton.topAnchor, constant: -10),
+
+            openButton.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -10),
+            openButton.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -10),
+        ])
+        contentView = content
     }
 
     /// Shows the search panel on the given screen.
-    func show(on screen: NSScreen) async {
-        guard let appState else {
-            return
-        }
-
-        let hostingView = NSHostingView(rootView: MenuBarSearchContentView(
-            itemManager: appState.itemManager,
-            closePanel: { [weak self] in self?.close() }
-        ))
-        hostingView.setFrameSize(hostingView.intrinsicContentSize)
-        setFrame(hostingView.frame, display: true)
-
-        contentView = hostingView
-
-        // Calculate the top left position.
-        let topLeft = CGPoint(
+    func show(on screen: NSScreen) {
+        setFrameTopLeftPoint(CGPoint(
             x: screen.frame.midX - frame.width / 2,
             y: screen.frame.midY + (frame.height / 2) + (screen.frame.height / 8)
-        )
-
-        cascadeTopLeft(from: topLeft)
+        ))
+        reloadRows()
         makeKeyAndOrderFront(nil)
+        makeFirstResponder(searchField)
 
         mouseDownMonitor.start()
-        keyDownMonitor.start()
-        // Refresh without delaying presentation. Closing the panel cancels this work.
-        refreshTask = Task { [weak appState] in
-            guard let appState else { return }
-            await appState.itemManager.cacheItemsIfNeeded()
-        }
-    }
 
-    /// Toggles the panel's visibility.
-    func toggle() async {
-        if isVisible {
-            close()
-        } else if let screen = MenuBarSearchPanel.defaultScreen {
-            await show(on: screen)
-        }
+        // Close the panel when the active space changes, or when the screen parameters change.
+        let workspaceCenter = NSWorkspace.shared.notificationCenter
+        workspaceCenter.addObserver(self, selector: #selector(closeForNotification), name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(closeForNotification), name: NSApplication.didChangeScreenParametersNotification, object: nil)
+
+        // Menu bar items come and go with their applications.
+        workspaceCenter.addObserver(self, selector: #selector(applicationsChanged), name: NSWorkspace.didLaunchApplicationNotification, object: nil)
+        workspaceCenter.addObserver(self, selector: #selector(applicationsChanged), name: NSWorkspace.didTerminateApplicationNotification, object: nil)
     }
 
     /// Dismisses the search panel.
     override func close() {
-        refreshTask?.cancel()
-        refreshTask = nil
-        super.close()
-        contentView = nil
+        guard !isClosed else {
+            return
+        }
+        isClosed = true
         mouseDownMonitor.stop()
-        keyDownMonitor.stop()
+        NSWorkspace.shared.notificationCenter.removeObserver(self)
+        NotificationCenter.default.removeObserver(self)
+        super.close()
+        onClose()
+    }
+
+    override func cancelOperation(_ sender: Any?) {
+        close()
+    }
+
+    @objc private func closeForNotification() {
+        close()
+    }
+
+    @objc private func applicationsChanged() {
+        // Give the application's menu bar items time to appear or disappear.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+            guard let self, !self.isClosed else {
+                return
+            }
+            self.reloadRows()
+        }
     }
 }
 
-/// The entire search session (including its icon cache) lives in the hosting view.
-private struct MenuBarSearchContentView: View {
-    private struct Row: Identifiable {
-        let item: MenuBarItem
-        let title: String
-        let section: MenuBarSection.Name
-        var id: MenuBarSearchIdentity { item.searchIdentity }
-    }
+// MARK: - Rows
 
-    @ObservedObject var itemManager: MenuBarItemManager
-    @State private var searchText = ""
-    @State private var rows = [Row]()
-    @State private var selection: MenuBarSearchIdentity?
-    @State private var hoveredRow: MenuBarSearchIdentity?
-    @State private var icons = [pid_t: NSImage]()
-    @FocusState private var searchFieldIsFocused: Bool
+extension MenuBarSearchPanel {
+    private func reloadRows() {
+        let previousSelection = selectedIdentity
+        let query = searchField.stringValue
+        let sections = itemManager.sectionedItems()
 
-    let closePanel: () -> Void
-
-    var body: some View {
-        VStack(spacing: 0) {
-            TextField("搜索菜单栏项目…", text: $searchText)
-                .textFieldStyle(.roundedBorder)
-                .font(.title3)
-                .padding()
-                .focused($searchFieldIsFocused)
-
-            Divider()
-
-            ScrollViewReader { proxy in
-                List(selection: $selection) {
-                    ForEach(MenuBarSection.Name.allCases, id: \.self) { section in
-                        let sectionRows = rows.filter { $0.section == section }
-                        if !sectionRows.isEmpty {
-                            Section(section.displayString) {
-                                ForEach(sectionRows) { row in
-                                    HStack(spacing: 10) {
-                                        if let icon = icons[row.item.ownerPID] {
-                                            Image(nsImage: icon)
-                                                .resizable()
-                                                .scaledToFit()
-                                                .frame(width: 24, height: 24)
-                                        } else {
-                                            Image(systemName: "app")
-                                                .frame(width: 24, height: 24)
-                                        }
-                                        Text(row.title)
-                                        Spacer()
-                                    }
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .padding(.horizontal, 8)
-                                    .background {
-                                        if hoveredRow == row.id {
-                                            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                                .fill(
-                                                    selection == row.id
-                                                        ? Color.white.opacity(0.14)
-                                                        : Color.accentColor.opacity(0.13)
-                                                )
-                                        }
-                                    }
-                                    .contentShape(Rectangle())
-                                    .onHover { isHovering in
-                                        if isHovering {
-                                            hoveredRow = row.id
-                                        } else if hoveredRow == row.id {
-                                            hoveredRow = nil
-                                        }
-                                    }
-                                    .onTapGesture {
-                                        selection = row.id
-                                        performSelection(row.id)
-                                    }
-                                    .padding(.vertical, 4)
-                                    .tag(row.id)
-                                    .id(row.id)
-                                }
-                            }
-                        }
-                    }
-                }
-                .listStyle(.sidebar)
-                .onChange(of: selection) {
-                    if let selection {
-                        proxy.scrollTo(selection)
-                    }
-                }
-                .overlay {
-                    if rows.isEmpty {
-                        ContentUnavailableView(
-                            "没有匹配的菜单栏项目",
-                            systemImage: "magnifyingglass",
-                            description: Text("无法识别名称的系统项目不会显示在搜索中。")
-                        )
-                    }
-                }
-            }
-
-            Divider()
-
-            HStack {
-                Button {
-                    closePanel()
-                    itemManager.appState?.appDelegate?.openSettingsWindow()
-                } label: {
-                    Label("设置", systemImage: "gearshape")
-                }
-                Spacer()
-                Button("打开所选项目") {
-                    guard let selection else { return }
-                    performSelection(selection)
-                }
-                    .disabled(selection == nil)
-            }
-            .padding(10)
-        }
-        .frame(width: 600, height: 400)
-        .onAppear {
-            updateRows()
-            searchFieldIsFocused = true
-        }
-        .onChange(of: searchText) { updateRows() }
-        .onChange(of: itemManager.itemCache) { updateRows() }
-        .onReceive(itemManager.appState?.settingsManager.advancedSettingsManager.objectWillChange.eraseToAnyPublisher()
-            ?? Empty<Void, Never>().eraseToAnyPublisher()) { _ in
-            // Settings publishers send before the property changes.
-            DispatchQueue.main.async { updateRows() }
-        }
-        .onKeyDown(key: .downArrow) { moveSelection(by: 1) }
-        .onKeyDown(key: .upArrow) { moveSelection(by: -1) }
-        .onKeyDown(key: .return) {
-            guard let selection else { return }
-            performSelection(selection)
-        }
-    }
-
-    private func updateRows() {
         var seen = Set<MenuBarSearchIdentity>()
         var newRows = [Row]()
-        for section in MenuBarSection.Name.allCases {
-            guard itemManager.appState?.menuBarManager.section(withName: section)?.isEnabled == true else {
-                continue
-            }
-            for item in itemManager.itemCache.managedItems(for: section).reversed() {
+        for section in MenuBarItemManager.Section.allCases {
+            var sectionRows = [Row]()
+            for item in (sections[section] ?? []).reversed() {
                 guard
                     let title = item.searchDisplayName,
-                    MenuBarSearchPolicy.matches(title, query: searchText),
+                    MenuBarSearchPolicy.matches(title, query: query),
                     seen.insert(item.searchIdentity).inserted
                 else {
                     continue
                 }
-                newRows.append(Row(item: item, title: title, section: section))
+                sectionRows.append(.item(item, title: title))
+            }
+            if !sectionRows.isEmpty {
+                newRows.append(.header(section.displayString))
+                newRows.append(contentsOf: sectionRows)
             }
         }
-        var newIcons = [pid_t: NSImage]()
-        for row in newRows where newIcons[row.item.ownerPID] == nil {
-            newIcons[row.item.ownerPID] = icons[row.item.ownerPID] ?? row.item.owningApplication?.icon
-        }
-        icons = newIcons
+
         rows = newRows
-        if let hoveredRow, !newRows.contains(where: { $0.id == hoveredRow }) {
-            self.hoveredRow = nil
+        tableView.reloadData()
+        emptyLabel.isHidden = !newRows.isEmpty
+
+        let selection = MenuBarSearchPolicy.selection(
+            keeping: previousSelection,
+            available: newRows.compactMap(\.identity)
+        )
+        select(selection)
+    }
+
+    private func select(_ identity: MenuBarSearchIdentity?) {
+        if let identity, let index = rows.firstIndex(where: { $0.identity == identity }) {
+            tableView.selectRowIndexes([index], byExtendingSelection: false)
+            tableView.scrollRowToVisible(index)
+        } else {
+            tableView.deselectAll(nil)
         }
-        selection = MenuBarSearchPolicy.selection(keeping: selection, available: newRows.map(\.id))
+        openButton.isEnabled = selectedIdentity != nil
     }
 
     private func moveSelection(by offset: Int) {
-        guard !rows.isEmpty else { return }
-        let index = selection.flatMap { id in rows.firstIndex { $0.id == id } }
-        let nextIndex = index.map { min(max($0 + offset, 0), rows.count - 1) } ?? 0
-        selection = rows[nextIndex].id
+        let identities = rows.compactMap(\.identity)
+        guard !identities.isEmpty else {
+            return
+        }
+        let index = selectedIdentity.flatMap { identities.firstIndex(of: $0) }
+        let nextIndex = index.map { min(max($0 + offset, 0), identities.count - 1) } ?? 0
+        select(identities[nextIndex])
     }
 
-    private func performSelection(_ selection: MenuBarSearchIdentity) {
-        guard rows.contains(where: { $0.id == selection }) else { return }
-        closePanel()
-        Task { @MainActor [weak itemManager] in
+    private func icon(for item: MenuBarItem) -> NSImage? {
+        if let icon = icons[item.ownerPID] {
+            return icon
+        }
+        let icon = item.owningApplication?.icon ?? NSImage(systemSymbolName: "app", accessibilityDescription: nil)
+        icons[item.ownerPID] = icon
+        return icon
+    }
+
+    @objc private func rowClicked() {
+        guard rows.indices.contains(tableView.clickedRow), rows[tableView.clickedRow].identity != nil else {
+            return
+        }
+        openSelection()
+    }
+
+    @objc private func openSelection() {
+        guard let selection = selectedIdentity else {
+            return
+        }
+        let itemManager = itemManager
+        close()
+        Task { @MainActor in
             // A row action runs at the end of the user's mouse-up event. Give AppKit
             // enough time to dismiss the nonactivating panel before synthesizing a
             // second click for another process's menu bar item.
             try? await Task.sleep(for: .milliseconds(120))
             guard
-                let itemManager,
                 let item = MenuBarItem(windowID: selection.windowID),
                 item.searchIdentity == selection,
                 item.searchDisplayName != nil,
@@ -341,5 +310,170 @@ private struct MenuBarSearchContentView: View {
             }
             itemManager.tempShowItem(item, clickWhenFinished: true, mouseButton: .left)
         }
+    }
+}
+
+// MARK: - MenuBarSearchPanel: NSSearchFieldDelegate
+
+extension MenuBarSearchPanel: NSSearchFieldDelegate {
+    func controlTextDidChange(_ obj: Notification) {
+        reloadRows()
+    }
+
+    // Commands are not sent while the input method is composing text, so
+    // these keys remain available to it.
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+        switch commandSelector {
+        case #selector(NSResponder.moveDown(_:)):
+            moveSelection(by: 1)
+        case #selector(NSResponder.moveUp(_:)):
+            moveSelection(by: -1)
+        case #selector(NSResponder.insertNewline(_:)):
+            openSelection()
+        case #selector(NSResponder.cancelOperation(_:)):
+            close()
+        default:
+            return false
+        }
+        return true
+    }
+}
+
+// MARK: - MenuBarSearchPanel: NSTableViewDataSource, NSTableViewDelegate
+
+extension MenuBarSearchPanel: NSTableViewDataSource, NSTableViewDelegate {
+    func numberOfRows(in tableView: NSTableView) -> Int {
+        rows.count
+    }
+
+    func tableView(_ tableView: NSTableView, isGroupRow row: Int) -> Bool {
+        rows[row].identity == nil
+    }
+
+    func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool {
+        rows[row].identity != nil
+    }
+
+    func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
+        rows[row].identity == nil ? 22 : 32
+    }
+
+    func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
+        let rowView = tableView.makeView(withIdentifier: CellIdentifier.row, owner: nil) as? HoverRowView ?? {
+            let rowView = HoverRowView()
+            rowView.identifier = CellIdentifier.row
+            return rowView
+        }()
+        rowView.isHoverEnabled = rows[row].identity != nil
+        return rowView
+    }
+
+    func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+        switch rows[row] {
+        case .header(let title):
+            let cell = tableView.makeView(withIdentifier: CellIdentifier.header, owner: nil) as? NSTableCellView
+                ?? Self.makeCell(identifier: CellIdentifier.header, hasImage: false)
+            cell.textField?.stringValue = title
+            return cell
+        case .item(let item, let title):
+            let cell = tableView.makeView(withIdentifier: CellIdentifier.item, owner: nil) as? NSTableCellView
+                ?? Self.makeCell(identifier: CellIdentifier.item, hasImage: true)
+            cell.textField?.stringValue = title
+            cell.imageView?.image = icon(for: item)
+            return cell
+        }
+    }
+
+    func tableViewSelectionDidChange(_ notification: Notification) {
+        openButton.isEnabled = selectedIdentity != nil
+    }
+
+    private static func makeCell(identifier: NSUserInterfaceItemIdentifier, hasImage: Bool) -> NSTableCellView {
+        let cell = NSTableCellView()
+        cell.identifier = identifier
+
+        let textField = NSTextField(labelWithString: "")
+        textField.lineBreakMode = .byTruncatingTail
+        textField.translatesAutoresizingMaskIntoConstraints = false
+        cell.addSubview(textField)
+        cell.textField = textField
+
+        var constraints = [
+            textField.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
+            textField.trailingAnchor.constraint(lessThanOrEqualTo: cell.trailingAnchor, constant: -8),
+        ]
+        if hasImage {
+            let imageView = NSImageView()
+            imageView.imageScaling = .scaleProportionallyUpOrDown
+            imageView.translatesAutoresizingMaskIntoConstraints = false
+            cell.addSubview(imageView)
+            cell.imageView = imageView
+            constraints += [
+                imageView.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 8),
+                imageView.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
+                imageView.widthAnchor.constraint(equalToConstant: 24),
+                imageView.heightAnchor.constraint(equalToConstant: 24),
+                textField.leadingAnchor.constraint(equalTo: imageView.trailingAnchor, constant: 10),
+            ]
+        } else {
+            textField.font = .preferredFont(forTextStyle: .subheadline)
+            textField.textColor = .secondaryLabelColor
+            constraints.append(textField.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 8))
+        }
+        NSLayoutConstraint.activate(constraints)
+        return cell
+    }
+}
+
+// MARK: - HoverRowView
+
+/// A row view that shows a background while the mouse pointer is over it.
+private final class HoverRowView: NSTableRowView {
+    var isHoverEnabled = true {
+        didSet {
+            if !isHoverEnabled {
+                isHovered = false
+            }
+        }
+    }
+
+    private var isHovered = false {
+        didSet {
+            if isHovered != oldValue {
+                needsDisplay = true
+            }
+        }
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(
+            rect: bounds,
+            options: [.mouseEnteredAndExited, .activeAlways],
+            owner: self
+        ))
+        // Rows are reused and move under a stationary mouse pointer while scrolling.
+        if let window {
+            let location = convert(window.mouseLocationOutsideOfEventStream, from: nil)
+            isHovered = isHoverEnabled && bounds.contains(location)
+        }
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        isHovered = isHoverEnabled
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        isHovered = false
+    }
+
+    override func drawBackground(in dirtyRect: NSRect) {
+        super.drawBackground(in: dirtyRect)
+        guard isHovered, !isSelected else {
+            return
+        }
+        NSColor.controlAccentColor.withAlphaComponent(0.13).setFill()
+        NSBezierPath(roundedRect: bounds.insetBy(dx: 10, dy: 0), xRadius: 7, yRadius: 7).fill()
     }
 }

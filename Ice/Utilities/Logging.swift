@@ -12,18 +12,16 @@ struct Logger {
 
     /// Creates a logger for Ice using the specified category.
     init(category: String) {
-        self.base = os.Logger(subsystem: Constants.bundleIdentifier, category: category)
+        self.base = os.Logger(subsystem: Configuration.bundleIdentifier, category: category)
     }
 
-    /// Logs the given informative message to the logger.
-    func info(_ message: String) {
-        base.info("\(message, privacy: .public)")
-    }
+    /// Informative messages are not recorded in this build, so their
+    /// strings are never constructed.
+    func info(_ message: @autoclosure () -> String) { }
 
-    /// Logs the given debug message to the logger.
-    func debug(_ message: String) {
-        base.debug("\(message, privacy: .public)")
-    }
+    /// Debug messages are not recorded in this build, so their strings
+    /// are never constructed.
+    func debug(_ message: @autoclosure () -> String) { }
 
     /// Logs the given error message to the logger.
     func error(_ message: String) {

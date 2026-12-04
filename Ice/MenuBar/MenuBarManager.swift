@@ -3,305 +3,181 @@
 //  Ice
 //
 
-import AXSwift
-import Combine
-import SwiftUI
+import Cocoa
+import ServiceManagement
 
 /// Manager for the state of the menu bar.
 @MainActor
-final class MenuBarManager: ObservableObject {
-    /// A Boolean value that indicates whether the menu bar is either always hidden
-    /// by the system, or automatically hidden and shown by the system based on the
-    /// location of the mouse.
-    @Published private(set) var isMenuBarHiddenBySystem = false
+final class MenuBarManager: NSObject {
+    /// The control item that shows the Ice icon.
+    private var iceIcon: ControlItem?
 
-    /// A Boolean value that indicates whether the menu bar is hidden by the system
-    /// according to a value stored in UserDefaults.
-    @Published private(set) var isMenuBarHiddenBySystemUserDefaults = false
+    /// The control item that delimits the hidden section.
+    private var hiddenControlItem: ControlItem?
 
-    /// The shared app state.
-    private weak var appState: AppState?
-
-    /// Storage for internal observers.
-    private var cancellables = Set<AnyCancellable>()
-
-    /// A Boolean value that indicates whether the application menus are hidden.
-    private var isHidingApplicationMenus = false
-
-    /// The managed sections in the menu bar.
-    private(set) var sections = [MenuBarSection]()
+    /// Manager for events received by the app.
+    private(set) lazy var eventManager = EventManager(menuBarManager: self)
 
     /// Created only when search is first requested.
-    private(set) lazy var searchPanel = MenuBarSearchPanel(appState: appState)
+    private(set) lazy var itemManager = MenuBarItemManager(menuBarManager: self)
 
-    /// Initializes a new menu bar manager instance.
-    init(appState: AppState) {
-        self.appState = appState
+    /// Created only while search is open.
+    private var searchPanel: MenuBarSearchPanel?
+
+    /// Whether the hidden section is hidden.
+    var isHiddenSectionHidden: Bool {
+        hiddenControlItem?.state != .showItems
+    }
+
+    /// A Boolean value that indicates whether all sections and the divider
+    /// between them are already shown for a drag.
+    var isShowingAllSectionsForDrag: Bool {
+        guard let hiddenControlItem else {
+            return true
+        }
+        return hiddenControlItem.state == .showItems && hiddenControlItem.isVisible
     }
 
     /// Performs the initial setup of the menu bar manager.
     func performSetup() {
-        initializeSections()
-        configureCancellables()
-    }
-
-    /// Performs the initial setup of the menu bar manager's sections.
-    private func initializeSections() {
-        // Make sure initialization can only happen once.
-        guard sections.isEmpty else {
-            Logger.menuBarManager.warning("Sections already initialized")
+        guard iceIcon == nil else {
             return
         }
+        iceIcon = ControlItem(identifier: .iceIcon, menuBarManager: self)
+        hiddenControlItem = ControlItem(identifier: .hidden, menuBarManager: self)
+        eventManager.startAll()
 
-        guard let appState else {
-            Logger.menuBarManager.error("Error initializing menu bar sections: Missing app state")
-            return
-        }
-
-        sections = [
-            MenuBarSection(name: .visible, appState: appState),
-            MenuBarSection(name: .hidden, appState: appState),
-            MenuBarSection(name: .alwaysHidden, appState: appState),
-        ]
-    }
-
-    /// Configures the internal observers for the manager.
-    private func configureCancellables() {
-        var c = Set<AnyCancellable>()
-
-        NSApp.publisher(for: \.currentSystemPresentationOptions)
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] options in
-                guard let self else {
-                    return
-                }
-                let hidden = options.contains(.hideMenuBar) || options.contains(.autoHideMenuBar)
-                isMenuBarHiddenBySystem = hidden
-            }
-            .store(in: &c)
-
-        if
-            let hiddenSection = section(withName: .alwaysHidden),
-            let window = hiddenSection.controlItem.window
-        {
-            window.publisher(for: \.frame)
-                .map { $0.origin.y }
-                .removeDuplicates()
-                .receive(on: DispatchQueue.main)
-                .sink { [weak self] _ in
-                    guard
-                        let self,
-                        let isMenuBarHidden = Defaults.globalDomain["_HIHideMenuBar"] as? Bool
-                    else {
-                        return
-                    }
-                    isMenuBarHiddenBySystemUserDefaults = isMenuBarHidden
-                }
-                .store(in: &c)
-        }
-
-        // Handle the `focusedApp` rehide strategy.
-        NSWorkspace.shared.publisher(for: \.frontmostApplication)
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in
-                if
-                    let self,
-                    let appState,
-                    case .focusedApp = appState.settingsManager.generalSettingsManager.rehideStrategy,
-                    let hiddenSection = section(withName: .hidden),
-                    !appState.eventManager.isMouseInsideMenuBar
-                {
-                    Task {
-                        try await Task.sleep(for: .seconds(0.1))
-                        hiddenSection.hide()
-                    }
-                }
-            }
-            .store(in: &c)
-
-        // Hide application menus when a section is shown (if applicable).
-        Publishers.MergeMany(sections.map { $0.controlItem.$state })
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in
-                guard
-                    let self,
-                    let appState
-                else {
-                    return
-                }
-
-                // Don't continue if:
-                //   * The "HideApplicationMenus" setting isn't enabled.
-                //   * The menu bar is hidden by the system.
-                //   * The active space is fullscreen.
-                //   * The settings window is visible.
-                guard
-                    appState.settingsManager.advancedSettingsManager.hideApplicationMenus,
-                    !isMenuBarHiddenBySystem,
-                    !appState.isActiveSpaceFullscreen,
-                    appState.settingsWindow?.isVisible == false
-                else {
-                    return
-                }
-
-                if sections.contains(where: { $0.controlItem.state == .showItems }) {
-                    guard let screen = NSScreen.main else {
-                        return
-                    }
-
-                    let displayID = screen.displayID
-
-                    // Get the application menu frame for the display.
-                    guard let applicationMenuFrame = getApplicationMenuFrame(for: displayID) else {
-                        return
-                    }
-
-                    // Get all items.
-                    var items = MenuBarItem.getMenuBarItems(on: displayID, onScreenOnly: false, activeSpaceOnly: true)
-
-                    // Filter the items down according to the currently enabled/shown sections.
-                    if
-                        let alwaysHiddenSection = section(withName: .alwaysHidden),
-                        alwaysHiddenSection.isEnabled
-                    {
-                        if alwaysHiddenSection.controlItem.state == .hideItems {
-                            if let alwaysHiddenControlItem = items.firstIndex(matching: .alwaysHiddenControlItem).map({ items.remove(at: $0) }) {
-                                items.trimPrefix { $0.frame.maxX <= alwaysHiddenControlItem.frame.minX }
-                            }
-                        }
-                    } else {
-                        if let hiddenControlItem = items.firstIndex(matching: .hiddenControlItem).map({ items.remove(at: $0) }) {
-                            items.trimPrefix { $0.frame.maxX <= hiddenControlItem.frame.minX }
-                        }
-                    }
-
-                    // Get the leftmost item on the screen.
-                    guard let leftmostItem = items.min(by: { $0.frame.minX < $1.frame.minX }) else {
-                        return
-                    }
-
-                    // If the minX of the item is less than or equal to the maxX of the
-                    // application menu frame, activate the app to hide the menu.
-                    if leftmostItem.frame.minX <= applicationMenuFrame.maxX {
-                        hideApplicationMenus()
-                    }
-                } else if isHidingApplicationMenus {
-                    showApplicationMenus()
-                }
-            }
-            .store(in: &c)
-
-        cancellables = c
-    }
-
-    /// Returns a Boolean value that indicates whether the given display
-    /// has a valid menu bar.
-    func hasValidMenuBar(in windows: [WindowInfo], for display: CGDirectDisplayID) -> Bool {
-        guard let menuBarWindow = WindowInfo.getMenuBarWindow(from: windows, for: display) else {
-            return false
-        }
-        let position = menuBarWindow.frame.origin
-        do {
-            let uiElement = try systemWideElement.elementAtPosition(Float(position.x), Float(position.y))
-            return try uiElement?.role() == .menuBar
-        } catch {
-            return false
+        if !Accessibility.isTrusted {
+            // Hiding and showing works without the permission. Rearranging
+            // with search and the right-click menu start working once the
+            // permission is granted, without a restart.
+            Accessibility.requestTrust()
         }
     }
 
-    /// Returns the frame of the application menu for the given display.
-    func getApplicationMenuFrame(for displayID: CGDirectDisplayID) -> CGRect? {
-        let displayBounds = CGDisplayBounds(displayID)
+    /// Toggles the visibility of the hidden section.
+    func toggleHiddenSection() {
+        let state: ControlItem.HidingState = isHiddenSectionHidden ? .showItems : .hideItems
+        hiddenControlItem?.state = state
+        iceIcon?.state = state
+    }
 
-        guard
-            let menuBar = try? systemWideElement.elementAtPosition(Float(displayBounds.origin.x), Float(displayBounds.origin.y)),
-            let role = try? menuBar.role(),
-            role == .menuBar,
-            let items: [UIElement] = try? menuBar.arrayAttribute(.children)?.filter({ (try? $0.attribute(.enabled)) == true })
-        else {
-            return nil
+    /// Shows all sections and the divider between them, so that items can
+    /// be dragged from one section to another.
+    func showAllSectionsForDrag() {
+        iceIcon?.state = .showItems
+        hiddenControlItem?.state = .showItems
+        hiddenControlItem?.isVisible = true
+    }
+}
+
+// MARK: - Menu
+
+extension MenuBarManager {
+    /// Creates the menu shown under the Ice icon and in empty menu bar space.
+    func makeMenu() -> NSMenu {
+        let menu = NSMenu(title: "Ice")
+
+        let searchItem = NSMenuItem(
+            title: "搜索菜单栏项目",
+            action: #selector(showSearchPanel),
+            keyEquivalent: ""
+        )
+        searchItem.target = self
+        menu.addItem(searchItem)
+
+        let toggleItem = NSMenuItem(
+            title: "\(isHiddenSectionHidden ? "显示" : "隐藏")\(MenuBarItemManager.Section.hidden.displayString)分区",
+            action: #selector(toggleHiddenSectionFromMenu),
+            keyEquivalent: ""
+        )
+        toggleItem.target = self
+        menu.addItem(toggleItem)
+
+        menu.addItem(.separator())
+
+        let loginItem = NSMenuItem(
+            title: "登录时启动",
+            action: #selector(toggleLaunchAtLogin),
+            keyEquivalent: ""
+        )
+        loginItem.target = self
+        let status = SMAppService.mainApp.status
+        loginItem.state = status == .enabled || status == .requiresApproval ? .on : .off
+        menu.addItem(loginItem)
+
+        if !Accessibility.isTrusted {
+            let permissionItem = NSMenuItem(
+                title: "授予辅助功能权限…",
+                action: #selector(requestAccessibilityPermission),
+                keyEquivalent: ""
+            )
+            permissionItem.target = self
+            menu.addItem(permissionItem)
         }
 
-        let itemFrames = items.lazy.compactMap { try? $0.attribute(.frame) as CGRect? }
-        let applicationMenuFrame = itemFrames.reduce(.null, CGRectUnion)
+        menu.addItem(.separator())
 
-        if applicationMenuFrame.width <= 0 {
-            return nil
-        }
+        let quitItem = NSMenuItem(
+            title: "退出 Ice",
+            action: #selector(NSApplication.terminate),
+            keyEquivalent: "q"
+        )
+        quitItem.keyEquivalentModifierMask = .command
+        menu.addItem(quitItem)
 
-        // The Accessibility API returns the menu bar for the active screen, regardless of the
-        // display origin used. This workaround prevents an incorrect frame from being returned
-        // for inactive displays in multi-display setups where one display has a notch.
-        if
-            let mainScreen = NSScreen.main,
-            let thisScreen = NSScreen.screens.first(where: { $0.displayID == displayID }),
-            thisScreen != mainScreen,
-            let notchedScreen = NSScreen.screens.first(where: { $0.hasNotch }),
-            let leftArea = notchedScreen.auxiliaryTopLeftArea,
-            applicationMenuFrame.width >= leftArea.maxX
-        {
-            return nil
-        }
-
-        return applicationMenuFrame
+        return menu
     }
 
     /// Shows the right-click menu.
     func showRightClickMenu(at point: CGPoint) {
-        let menu = NSMenu(title: "Ice")
-
-        let settingsItem = NSMenuItem(
-            title: "Ice 设置…",
-            action: #selector(AppDelegate.openSettingsWindow),
-            keyEquivalent: ","
-        )
-        menu.addItem(settingsItem)
-
-        menu.popUp(positioning: nil, at: point, in: nil)
+        makeMenu().popUp(positioning: nil, at: point, in: nil)
     }
 
-    /// Hides the application menus.
-    func hideApplicationMenus() {
-        guard let appState else {
-            Logger.menuBarManager.error("Error hiding application menus: Missing app state")
+    @objc private func toggleHiddenSectionFromMenu() {
+        toggleHiddenSection()
+    }
+
+    @objc private func showSearchPanel() {
+        guard let screen = MenuBarSearchPanel.defaultScreen else {
             return
         }
-        Logger.menuBarManager.info("Hiding application menus")
-        appState.activate(withPolicy: .regular)
-        isHidingApplicationMenus = true
-    }
-
-    /// Shows the application menus.
-    func showApplicationMenus() {
-        guard let appState else {
-            Logger.menuBarManager.error("Error showing application menus: Missing app state")
-            return
+        searchPanel?.close()
+        let panel = MenuBarSearchPanel(itemManager: itemManager) { [weak self] in
+            // Releasing the panel releases its views and the icons it loaded.
+            self?.searchPanel = nil
         }
-        Logger.menuBarManager.info("Showing application menus")
-        appState.deactivate(withPolicy: .accessory)
-        isHidingApplicationMenus = false
+        searchPanel = panel
+        panel.show(on: screen)
     }
 
-    /// Toggles the visibility of the application menus.
-    func toggleApplicationMenus() {
-        if isHidingApplicationMenus {
-            showApplicationMenus()
-        } else {
-            hideApplicationMenus()
+    @objc private func toggleLaunchAtLogin() {
+        let service = SMAppService.mainApp
+        do {
+            switch service.status {
+            case .enabled:
+                try service.unregister()
+            case .requiresApproval:
+                SMAppService.openSystemSettingsLoginItems()
+            default:
+                try service.register()
+                if service.status == .requiresApproval {
+                    SMAppService.openSystemSettingsLoginItems()
+                }
+            }
+        } catch {
+            let alert = NSAlert()
+            alert.messageText = "无法更改登录项"
+            alert.informativeText = error.localizedDescription
+            NSApp.activate(ignoringOtherApps: true)
+            alert.runModal()
         }
     }
 
-    /// Returns the menu bar section with the given name.
-    func section(withName name: MenuBarSection.Name) -> MenuBarSection? {
-        sections.first { $0.name == name }
+    @objc private func requestAccessibilityPermission() {
+        Accessibility.requestTrust()
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+            NSWorkspace.shared.open(url)
+        }
     }
-}
-
-// MARK: MenuBarManager: BindingExposable
-extension MenuBarManager: BindingExposable { }
-
-// MARK: - Logger
-private extension Logger {
-    /// Logger to use for the menu bar manager.
-    static let menuBarManager = Logger(category: "MenuBarManager")
 }
