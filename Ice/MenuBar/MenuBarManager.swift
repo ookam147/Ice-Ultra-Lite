@@ -146,6 +146,11 @@ extension MenuBarManager {
         let panel = MenuBarSearchPanel(itemManager: itemManager) { [weak self] in
             // Releasing the panel releases its views and the icons it loaded.
             self?.searchPanel = nil
+            // AppKit tears the closed window down after close() returns. Wait
+            // for that, then hand the freed memory back to the system.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                malloc_zone_pressure_relief(nil, 0)
+            }
         }
         searchPanel = panel
         panel.show(on: screen)
