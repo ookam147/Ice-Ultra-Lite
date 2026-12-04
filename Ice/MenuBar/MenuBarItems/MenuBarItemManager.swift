@@ -77,8 +77,8 @@ extension MenuBarItemManager {
         /// A string to show in the interface.
         var displayString: String {
             switch self {
-            case .visible: "显示"
-            case .hidden: "隐藏"
+            case .visible: "Visible"
+            case .hidden: "Hidden"
             }
         }
     }
@@ -1111,7 +1111,7 @@ extension MenuBarItemManager {
 
         guard let targetItem = items.first else {
             let alert = NSAlert()
-            alert.messageText = "没有足够空间显示“\(item.displayName)”"
+            alert.messageText = "Not enough room to show \"\(item.displayName)\""
             alert.runModal()
             return
         }

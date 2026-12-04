@@ -20,9 +20,9 @@ enum MenuBarSearchPolicy {
         case "com.apple.systemuiserver":
             return systemUIServerNames[title ?? ""]
         case "com.apple.Passwords.MenuBarExtra":
-            return "密码"
+            return "Passwords"
         case "com.apple.TextInputMenuAgent":
-            return "输入法"
+            return "Input Method"
         default:
             return applicationName
         }
@@ -44,30 +44,30 @@ enum MenuBarSearchPolicy {
     }
 
     private static let controlCenterNames = [
-        "AccessibilityShortcuts": "辅助功能快捷键",
-        "AudioVideoModule": "音频与视频",
-        "Battery": "电池",
-        "BentoBox": "控制中心",
-        "Bluetooth": "蓝牙",
-        "Clock": "时钟",
-        "Display": "显示器",
-        "Displays": "显示器",
+        "AccessibilityShortcuts": "Accessibility Shortcuts",
+        "AudioVideoModule": "Audio & Video",
+        "Battery": "Battery",
+        "BentoBox": "Control Center",
+        "Bluetooth": "Bluetooth",
+        "Clock": "Clock",
+        "Display": "Display",
+        "Displays": "Displays",
         "FaceTime": "FaceTime",
-        "FocusModes": "专注模式",
-        "KeyboardBrightness": "键盘亮度",
-        "MusicRecognition": "音乐识别",
-        "NowPlaying": "正在播放",
-        "ScreenMirroring": "屏幕镜像",
-        "Sound": "声音",
-        "StageManager": "台前调度",
-        "UserSwitcher": "快速用户切换",
-        "Volume": "声音",
+        "FocusModes": "Focus",
+        "KeyboardBrightness": "Keyboard Brightness",
+        "MusicRecognition": "Music Recognition",
+        "NowPlaying": "Now Playing",
+        "ScreenMirroring": "Screen Mirroring",
+        "Sound": "Sound",
+        "StageManager": "Stage Manager",
+        "UserSwitcher": "Fast User Switching",
+        "Volume": "Sound",
         "WiFi": "Wi-Fi",
     ]
 
     private static let systemUIServerNames = [
         "Siri": "Siri",
-        "TimeMachine.TMMenuExtraHost": "时间机器",
-        "TimeMachineMenuExtra.TMMenuExtraHost": "时间机器",
+        "TimeMachine.TMMenuExtraHost": "Time Machine",
+        "TimeMachineMenuExtra.TMMenuExtraHost": "Time Machine",
     ]
 }

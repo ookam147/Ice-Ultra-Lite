@@ -79,7 +79,7 @@ extension MenuBarManager {
         let menu = NSMenu(title: "Ice")
 
         let searchItem = NSMenuItem(
-            title: "搜索菜单栏项目",
+            title: "Search Menu Bar Items",
             action: #selector(showSearchPanel),
             keyEquivalent: ""
         )
@@ -87,7 +87,7 @@ extension MenuBarManager {
         menu.addItem(searchItem)
 
         let toggleItem = NSMenuItem(
-            title: "\(isHiddenSectionHidden ? "显示" : "隐藏")\(MenuBarItemManager.Section.hidden.displayString)分区",
+            title: "\(isHiddenSectionHidden ? "Show" : "Hide") the \(MenuBarItemManager.Section.hidden.displayString) Section",
             action: #selector(toggleHiddenSectionFromMenu),
             keyEquivalent: ""
         )
@@ -97,7 +97,7 @@ extension MenuBarManager {
         menu.addItem(.separator())
 
         let loginItem = NSMenuItem(
-            title: "登录时启动",
+            title: "Launch at Login",
             action: #selector(toggleLaunchAtLogin),
             keyEquivalent: ""
         )
@@ -108,7 +108,7 @@ extension MenuBarManager {
 
         if !Accessibility.isTrusted {
             let permissionItem = NSMenuItem(
-                title: "授予辅助功能权限…",
+                title: "Grant Accessibility Access…",
                 action: #selector(requestAccessibilityPermission),
                 keyEquivalent: ""
             )
@@ -119,7 +119,7 @@ extension MenuBarManager {
         menu.addItem(.separator())
 
         let quitItem = NSMenuItem(
-            title: "退出 Ice",
+            title: "Quit Ice",
             action: #selector(NSApplication.terminate),
             keyEquivalent: "q"
         )
@@ -176,7 +176,7 @@ extension MenuBarManager {
             }
         } catch {
             let alert = NSAlert()
-            alert.messageText = "无法更改登录项"
+            alert.messageText = "Couldn't Change Login Item"
             alert.informativeText = error.localizedDescription
             NSApp.activate(ignoringOtherApps: true)
             alert.runModal()

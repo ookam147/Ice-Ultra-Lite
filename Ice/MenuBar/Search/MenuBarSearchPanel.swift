@@ -38,8 +38,8 @@ final class MenuBarSearchPanel: NSPanel {
 
     private let searchField = NSSearchField()
     private let tableView = NSTableView()
-    private let emptyLabel = NSTextField(wrappingLabelWithString: "没有匹配的菜单栏项目\n无法识别名称的系统项目不会显示在搜索中。")
-    private let openButton = NSButton(title: "打开所选项目", target: nil, action: nil)
+    private let emptyLabel = NSTextField(wrappingLabelWithString: "No matching menu bar items\nSystem items without a recognizable name are not shown in search.")
+    private let openButton = NSButton(title: "Open Selected Item", target: nil, action: nil)
 
     private var sections = [MenuBarSearchMessage.Section]()
     private var rows = [Row]()
@@ -89,7 +89,7 @@ final class MenuBarSearchPanel: NSPanel {
     }
 
     private func configureContent() {
-        searchField.placeholderString = "搜索菜单栏项目…"
+        searchField.placeholderString = "Search menu bar items…"
         searchField.font = .preferredFont(forTextStyle: .title3)
         searchField.controlSize = .large
         searchField.delegate = self

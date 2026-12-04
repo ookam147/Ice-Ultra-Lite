@@ -60,7 +60,7 @@ def main():
             "CFBundleDisplayName": APP_NAME, "CFBundleIdentifier": "com.jordanbaird.Ice",
             "CFBundlePackageType": "APPL", "CFBundleInfoDictionaryVersion": "6.0",
             "CFBundleShortVersionString": "0.11.12", "CFBundleVersion": "1117",
-            "CFBundleDevelopmentRegion": "zh-Hans", "CFBundleIconFile": "AppIcon.icns",
+            "CFBundleDevelopmentRegion": "en", "CFBundleIconFile": "AppIcon.icns",
             "LSMinimumSystemVersion": "14.0", "LSUIElement": True,
             "LSApplicationCategoryType": "public.app-category.utilities",
             "NSHighResolutionCapable": True, "NSPrincipalClass": "NSApplication",
