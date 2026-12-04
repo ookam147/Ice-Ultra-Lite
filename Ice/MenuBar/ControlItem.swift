@@ -136,8 +136,13 @@ final class ControlItem: NSObject {
                 // Cell still sometimes briefly flashes on expansion unless manually unhighlighted.
                 button.isHighlighted = false
                 button.image = nil
+                // While expanded, the button is thousands of points wide but
+                // shows nothing. Hiding it keeps the window from rendering
+                // and holding a backing store of that size.
+                button.isHidden = true
                 isVisible = true
             case .showItems:
+                button.isHidden = false
                 // Enable the cell, as it may have been previously disabled.
                 button.cell?.isEnabled = true
                 button.image = Images.divider

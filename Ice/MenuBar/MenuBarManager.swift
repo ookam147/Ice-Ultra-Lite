@@ -21,8 +21,8 @@ final class MenuBarManager: NSObject {
     /// Created only when search is first requested.
     private(set) lazy var itemManager = MenuBarItemManager(menuBarManager: self)
 
-    /// Created only while search is open.
-    private var searchPanel: MenuBarSearchPanel?
+    /// Exists only while search is open.
+    private var searchSession: MenuBarSearchSession?
 
     /// Whether the hidden section is hidden.
     var isHiddenSectionHidden: Bool {
@@ -139,21 +139,22 @@ extension MenuBarManager {
     }
 
     @objc private func showSearchPanel() {
-        guard let screen = MenuBarSearchPanel.defaultScreen else {
-            return
-        }
-        searchPanel?.close()
-        let panel = MenuBarSearchPanel(itemManager: itemManager) { [weak self] in
-            // Releasing the panel releases its views and the icons it loaded.
-            self?.searchPanel = nil
-            // AppKit tears the closed window down after close() returns. Wait
-            // for that, then hand the freed memory back to the system.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
-                malloc_zone_pressure_relief(nil, 0)
+        searchSession?.stop()
+        // The panel runs in its own process, which takes the memory used by
+        // text input, app icons and window drawing with it when it quits.
+        var session: MenuBarSearchSession?
+        session = MenuBarSearchSession(itemManager: itemManager) { [weak self] in
+            if let self, self.searchSession === session {
+                self.searchSession = nil
             }
         }
-        searchPanel = panel
-        panel.show(on: screen)
+        searchSession = session
+        do {
+            try session?.start()
+        } catch {
+            searchSession = nil
+            Logger.menuBarManager.error("Couldn't start search (error: \(error))")
+        }
     }
 
     @objc private func toggleLaunchAtLogin() {
@@ -185,4 +186,10 @@ extension MenuBarManager {
             NSWorkspace.shared.open(url)
         }
     }
+}
+
+// MARK: - Logger
+
+private extension Logger {
+    static let menuBarManager = Logger(category: "MenuBarManager")
 }

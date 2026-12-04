@@ -7,16 +7,16 @@ import Cocoa
 
 /// A panel that contains the menu bar search interface.
 ///
-/// A panel only lives while search is open. Its views, rows and icons
-/// are released when it closes.
+/// The panel runs in the search process. It only shows the items that Ice
+/// sends and reports the one the user opens; Ice reads and opens the items.
 final class MenuBarSearchPanel: NSPanel {
     private enum Row {
         case header(String)
-        case item(MenuBarItem, title: String)
+        case item(MenuBarSearchMessage.Item)
 
         var identity: MenuBarSearchIdentity? {
-            if case .item(let item, _) = self {
-                return item.searchIdentity
+            if case .item(let item) = self {
+                return item.identity
             }
             return nil
         }
@@ -33,7 +33,7 @@ final class MenuBarSearchPanel: NSPanel {
         NSScreen.screenWithMouse ?? NSScreen.main
     }
 
-    private let itemManager: MenuBarItemManager
+    private let onOpen: (MenuBarSearchIdentity) -> Void
     private let onClose: () -> Void
 
     private let searchField = NSSearchField()
@@ -41,6 +41,7 @@ final class MenuBarSearchPanel: NSPanel {
     private let emptyLabel = NSTextField(wrappingLabelWithString: "没有匹配的菜单栏项目\n无法识别名称的系统项目不会显示在搜索中。")
     private let openButton = NSButton(title: "打开所选项目", target: nil, action: nil)
 
+    private var sections = [MenuBarSearchMessage.Section]()
     private var rows = [Row]()
     private var icons = [pid_t: NSImage]()
     private var isClosed = false
@@ -49,7 +50,7 @@ final class MenuBarSearchPanel: NSPanel {
     private lazy var mouseDownMonitor = EventMonitor(
         mask: [.leftMouseDown, .rightMouseDown, .otherMouseDown]
     ) { [weak self] event in
-        guard let self, event.window !== self, !self.itemManager.isMovingItem else {
+        guard let self, event.window !== self, !Self.isPostedByIce(event) else {
             return
         }
         self.close()
@@ -65,10 +66,10 @@ final class MenuBarSearchPanel: NSPanel {
     /// Creates a menu bar search panel.
     ///
     /// - Parameters:
-    ///   - itemManager: The manager that provides and opens menu bar items.
+    ///   - onOpen: A closure to perform with the item the user opens.
     ///   - onClose: A closure to perform when the panel closes.
-    init(itemManager: MenuBarItemManager, onClose: @escaping () -> Void) {
-        self.itemManager = itemManager
+    init(onOpen: @escaping (MenuBarSearchIdentity) -> Void, onClose: @escaping () -> Void) {
+        self.onOpen = onOpen
         self.onClose = onClose
         super.init(
             contentRect: CGRect(x: 0, y: 0, width: 600, height: 400),
@@ -173,13 +174,25 @@ final class MenuBarSearchPanel: NSPanel {
         mouseDownMonitor.start()
 
         // Close the panel when the active space changes, or when the screen parameters change.
-        let workspaceCenter = NSWorkspace.shared.notificationCenter
-        workspaceCenter.addObserver(self, selector: #selector(closeForNotification), name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(closeForNotification), name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(closeForNotification), name: NSApplication.didChangeScreenParametersNotification, object: nil)
+    }
 
-        // Menu bar items come and go with their applications.
-        workspaceCenter.addObserver(self, selector: #selector(applicationsChanged), name: NSWorkspace.didLaunchApplicationNotification, object: nil)
-        workspaceCenter.addObserver(self, selector: #selector(applicationsChanged), name: NSWorkspace.didTerminateApplicationNotification, object: nil)
+    /// Replaces the items shown in the panel, keeping the selection if possible.
+    func update(sections: [MenuBarSearchMessage.Section]) {
+        self.sections = sections
+        if !isClosed {
+            reloadRows()
+        }
+    }
+
+    /// A Boolean value that indicates whether Ice synthesized the event,
+    /// for example while rehiding a temporarily shown item.
+    private static func isPostedByIce(_ event: NSEvent) -> Bool {
+        guard let sourcePID = event.cgEvent?.getIntegerValueField(.eventSourceUnixProcessID) else {
+            return false
+        }
+        return sourcePID == Int64(getppid())
     }
 
     /// Dismisses the search panel.
@@ -202,16 +215,6 @@ final class MenuBarSearchPanel: NSPanel {
     @objc private func closeForNotification() {
         close()
     }
-
-    @objc private func applicationsChanged() {
-        // Give the application's menu bar items time to appear or disappear.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
-            guard let self, !self.isClosed else {
-                return
-            }
-            self.reloadRows()
-        }
-    }
 }
 
 // MARK: - Rows
@@ -220,24 +223,22 @@ extension MenuBarSearchPanel {
     private func reloadRows() {
         let previousSelection = selectedIdentity
         let query = searchField.stringValue
-        let sections = itemManager.sectionedItems()
 
         var seen = Set<MenuBarSearchIdentity>()
         var newRows = [Row]()
-        for section in MenuBarItemManager.Section.allCases {
+        for section in sections {
             var sectionRows = [Row]()
-            for item in (sections[section] ?? []).reversed() {
+            for item in section.items {
                 guard
-                    let title = item.searchDisplayName,
-                    MenuBarSearchPolicy.matches(title, query: query),
-                    seen.insert(item.searchIdentity).inserted
+                    MenuBarSearchPolicy.matches(item.title, query: query),
+                    seen.insert(item.identity).inserted
                 else {
                     continue
                 }
-                sectionRows.append(.item(item, title: title))
+                sectionRows.append(.item(item))
             }
             if !sectionRows.isEmpty {
-                newRows.append(.header(section.displayString))
+                newRows.append(.header(section.title))
                 newRows.append(contentsOf: sectionRows)
             }
         }
@@ -273,11 +274,12 @@ extension MenuBarSearchPanel {
         select(identities[nextIndex])
     }
 
-    private func icon(for item: MenuBarItem) -> NSImage? {
+    private func icon(for item: MenuBarSearchMessage.Item) -> NSImage? {
         if let icon = icons[item.ownerPID] {
             return icon
         }
-        let icon = item.owningApplication?.icon ?? NSImage(systemSymbolName: "app", accessibilityDescription: nil)
+        let icon = NSRunningApplication(processIdentifier: item.ownerPID)?.icon
+            ?? NSImage(systemSymbolName: "app", accessibilityDescription: nil)
         icons[item.ownerPID] = icon
         return icon
     }
@@ -293,23 +295,8 @@ extension MenuBarSearchPanel {
         guard let selection = selectedIdentity else {
             return
         }
-        let itemManager = itemManager
+        onOpen(selection)
         close()
-        Task { @MainActor in
-            // A row action runs at the end of the user's mouse-up event. Give AppKit
-            // enough time to dismiss the nonactivating panel before synthesizing a
-            // second click for another process's menu bar item.
-            try? await Task.sleep(for: .milliseconds(120))
-            guard
-                let item = MenuBarItem(windowID: selection.windowID),
-                item.searchIdentity == selection,
-                item.searchDisplayName != nil,
-                item.isCurrentlyInMenuBar
-            else {
-                return
-            }
-            itemManager.tempShowItem(item, clickWhenFinished: true, mouseButton: .left)
-        }
     }
 }
 
@@ -375,10 +362,10 @@ extension MenuBarSearchPanel: NSTableViewDataSource, NSTableViewDelegate {
                 ?? Self.makeCell(identifier: CellIdentifier.header, hasImage: false)
             cell.textField?.stringValue = title
             return cell
-        case .item(let item, let title):
+        case .item(let item):
             let cell = tableView.makeView(withIdentifier: CellIdentifier.item, owner: nil) as? NSTableCellView
                 ?? Self.makeCell(identifier: CellIdentifier.item, hasImage: true)
-            cell.textField?.stringValue = title
+            cell.textField?.stringValue = item.title
             cell.imageView?.image = icon(for: item)
             return cell
         }
