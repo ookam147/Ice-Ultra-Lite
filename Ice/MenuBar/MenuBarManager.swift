@@ -142,15 +142,18 @@ extension MenuBarManager {
         searchSession?.stop()
         // The panel runs in its own process, which takes the memory used by
         // text input, app icons and window drawing with it when it quits.
-        var session: MenuBarSearchSession?
-        session = MenuBarSearchSession(itemManager: itemManager) { [weak self] in
+        let session = MenuBarSearchSession(itemManager: itemManager) { [weak self] session in
             if let self, self.searchSession === session {
                 self.searchSession = nil
+            }
+            // Hand the memory freed by the session and its menu back to the system.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                malloc_zone_pressure_relief(nil, 0)
             }
         }
         searchSession = session
         do {
-            try session?.start()
+            try session.start()
         } catch {
             searchSession = nil
             Logger.menuBarManager.error("Couldn't start search (error: \(error))")

@@ -15,7 +15,7 @@ import Cocoa
 @MainActor
 final class MenuBarSearchSession {
     private let itemManager: MenuBarItemManager
-    private let onEnd: () -> Void
+    private let onEnd: (MenuBarSearchSession) -> Void
 
     private let process = Process()
     private let input = Pipe()
@@ -24,7 +24,7 @@ final class MenuBarSearchSession {
     private var hasEnded = false
 
     /// Creates a search session that reads and opens items with the given manager.
-    init(itemManager: MenuBarItemManager, onEnd: @escaping () -> Void) {
+    init(itemManager: MenuBarItemManager, onEnd: @escaping (MenuBarSearchSession) -> Void) {
         self.itemManager = itemManager
         self.onEnd = onEnd
     }
@@ -79,9 +79,11 @@ final class MenuBarSearchSession {
         }
         hasEnded = true
         NSWorkspace.shared.notificationCenter.removeObserver(self)
+        process.terminationHandler = nil
         output.fileHandleForReading.readabilityHandler = nil
+        try? output.fileHandleForReading.close()
         try? input.fileHandleForWriting.close()
-        onEnd()
+        onEnd(self)
     }
 
     private func sendSnapshot() {
