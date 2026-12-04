@@ -1,114 +1,99 @@
-> 本仓库已改为 **macOS 原生精简版**：保留菜单栏管理与文字搜索，移除 Ice Bar、截图预览和菜单栏美化。功能差异、验证结果及构建方法见 [精简版说明](docs/NATIVE_LITE.md)。下面保留上游项目介绍，其中部分功能和下载链接不适用于此精简版。
-
 <div align="center">
-    <img src="Ice/Assets.xcassets/AppIcon.appiconset/icon_256x256.png" width=200 height=200>
-    <h1>Ice</h1>
+    <img src="Ice/Assets.xcassets/AppIcon.appiconset/icon_256x256@2x.png" width=200 height=200>
+    <h1>Ice Ultra Lite</h1>
+    <p>An ultra-light menu bar manager for macOS, rebuilt in pure AppKit.</p>
 </div>
 
-Ice is a powerful menu bar management tool. While its primary function is hiding and showing menu bar items, it aims to cover a wide variety of additional features to make it one of the most versatile menu bar tools available.
-
-![Banner](https://github.com/user-attachments/assets/4423085c-4e4b-4f3d-ad0f-90a217c03470)
-
-[![Download](https://img.shields.io/badge/download-latest-brightgreen?style=flat-square)](https://github.com/jordanbaird/Ice/releases/latest)
 ![Platform](https://img.shields.io/badge/platform-macOS-blue?style=flat-square)
 ![Requirements](https://img.shields.io/badge/requirements-macOS%2014%2B-fa4e49?style=flat-square)
-[![Sponsor](https://img.shields.io/badge/Sponsor%20%E2%9D%A4%EF%B8%8F-8A2BE2?style=flat-square)](https://github.com/sponsors/jordanbaird)
-[![Website](https://img.shields.io/badge/Website-015FBA?style=flat-square)](https://icemenubar.app)
-[![License](https://img.shields.io/github/license/jordanbaird/Ice?style=flat-square)](LICENSE)
+[![License](https://img.shields.io/badge/license-GPL--3.0-lightgrey?style=flat-square)](LICENSE)
+
+Ice Ultra Lite is a minimal build of [Ice](https://github.com/jordanbaird/Ice) that keeps the menu bar features people actually use every day, and nothing else. It has no settings window, no hotkeys, no automatic updates and no third-party dependencies, so it idles at about **12 MB** of memory on 3 threads with **zero idle wakeups**.
 
 > [!NOTE]
-> Ice is currently in active development. Some features have not yet been implemented. Download the latest release [here](https://github.com/jordanbaird/Ice/releases/latest) and see the roadmap below for upcoming features.
+> This is an unofficial fork aimed at people who want the smallest possible footprint. For the full feature set (customizable appearance, hotkeys, the Ice Bar, automatic updates), use upstream Ice.
 
-<a href="https://www.buymeacoffee.com/jordanbaird" target="_blank">
-    <img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy Me A Coffee" style="height: 60px !important;width: 217px !important;">
-</a>
+## What it does
+
+- **Hide and show menu bar items.** Click the chevron to collapse everything to its left.
+- **Arrange items.** Hold ⌘ and drag an item to reveal all sections, then drop it where you want it.
+- **Search menu bar items.** Right-click the Ice icon or empty menu bar space and choose *Search Menu Bar Items*. Selecting a result shows the item and opens it, then hides it again after 15 seconds.
+- **Launch at login**, toggled from the right-click menu.
+
+There is no configuration UI. The build is fixed to the behavior above: one hidden section, a chevron as the Ice icon, no section dividers, no hover, click or scroll to show. To change any of that, edit `Ice/Main/Configuration.swift` and rebuild.
+
+### Not included
+
+These upstream features were removed rather than switched off, so none of their code ships in the binary: the settings window, menu bar appearance customization, the Ice Bar, hotkeys, the always-hidden section, automatic rehide, menu bar item spacing, automatic updates and the permissions and migration flows.
+
+## Why it is small
+
+| | Earlier AppKit build of this fork | Ice Ultra Lite |
+| --- | --- | --- |
+| Memory right after launch | about 22 MB | about 12 MB |
+| Memory after long-running use | about 70 MB after several weeks | stays in the 15–20 MB range in testing |
+| Threads while idle | 5 | 3 |
+| Wakeups while idle | about 12 per second | 0 |
+| Executable | about 2.2 MB | 340 KB |
+| Third-party code | Sparkle, AXSwift, SwiftUI, Combine | none |
+
+The comparison is against the previous build of this fork, which still bundled Sparkle, AXSwift and SwiftUI. Measurements were taken on one machine (Apple Silicon, macOS 15) with the same menu bar items in both builds, so treat them as indicative rather than exact. The long-running figure is the one measurement not yet repeated for Ice Ultra Lite, which has not been running for weeks.
+
+The design is documented in [docs/ULTRA_LITE.md](docs/ULTRA_LITE.md). In short:
+
+- **Nothing runs while idle.** There are no timers, no caches and no mouse or scroll monitoring. The app wakes up for right-clicks and ⌘-drags only, and menu bar items are read only while search is open.
+- **Search runs in its own process.** Text input, app icons and window drawing load a lot of system frameworks. The search panel runs in a short-lived child process that quits as soon as the panel closes, which returns all of that memory to the system.
+- **No dead code.** Features this build does not have are deleted at the source level.
+
+After the first use, memory settles around 15–20 MB rather than 12 MB. The difference is system frameworks that macOS loads the first time a menu or a window is drawn, and that no app can unload.
 
 ## Install
 
-### Manual Installation
+Requirements: macOS 14 or later, Apple Silicon.
 
-Download the "Ice.zip" file from the [latest release](https://github.com/jordanbaird/Ice/releases/latest) and move the unzipped app into your `Applications` folder.
+### Build it yourself
 
-### Homebrew
-
-Install Ice using the following command:
+You need Xcode or the Command Line Tools. No other dependencies.
 
 ```sh
-brew install --cask jordanbaird-ice
+python3 Scripts/build-native.py
 ```
 
-## Features/Roadmap
+The script builds `build/UltraLite/Ice Ultra Lite.app` and a zip next to it, without installing or launching anything. Move the app to your `Applications` folder.
 
-### Menu bar item management
+By default the app is ad-hoc signed, which macOS treats as a new app after every rebuild, so you have to grant Accessibility again. To keep the permission across rebuilds, sign with a stable identity:
 
-- [x] Hide menu bar items
-- [x] "Always-hidden" menu bar section
-- [x] Show hidden menu bar items when hovering over the menu bar
-- [x] Show hidden menu bar items when an empty area in the menu bar is clicked
-- [x] Show hidden menu bar items by scrolling or swiping in the menu bar
-- [x] Automatically rehide menu bar items
-- [x] Hide application menus when they overlap with shown menu bar items
-- [x] Drag and drop interface to arrange individual menu bar items
-- [x] Display hidden menu bar items in a separate bar (e.g. for MacBooks with the notch)
-- [x] Search menu bar items
-- [x] Menu bar item spacing (BETA)
-- [ ] Profiles for menu bar layout
-- [ ] Individual spacer items
-- [ ] Menu bar item groups
-- [ ] Show menu bar items when trigger conditions are met
+```sh
+ICE_SIGN_IDENTITY="Apple Development: your@email.com (TEAMID)" python3 Scripts/build-native.py
+```
 
-### Menu bar appearance
+### Grant Accessibility
 
-- [x] Menu bar tint (solid and gradient)
-- [x] Menu bar shadow
-- [x] Menu bar border
-- [x] Custom menu bar shapes (rounded and/or split)
-- [ ] Remove background behind menu bar
-- [ ] Rounded screen corners
-- [ ] Different settings for light/dark mode
+Ice needs the Accessibility permission to read and click menu bar items. It asks for it at launch, or you can add *Ice Ultra Lite* under **System Settings → Privacy & Security → Accessibility**.
 
-### Hotkeys
+The app is not notarized. The first time you open a build, macOS may block it; right-click the app and choose **Open**.
 
-- [x] Toggle individual menu bar sections
-- [x] Show the search panel
-- [x] Enable/disable the Ice Bar
-- [x] Show/hide section divider icons
-- [x] Toggle application menus
-- [ ] Enable/disable auto rehide
-- [ ] Temporarily show individual menu bar items
+### Coming from Ice
 
-### Other
+Ice Ultra Lite uses the same bundle identifier and the same status item positions as Ice, so your existing arrangement carries over. Quit Ice before launching Ice Ultra Lite, since two instances would compete for the same status items. If Ice was set to launch at login, turn *Launch at Login* off and on again from the Ice Ultra Lite menu so the login item points at the new app.
 
-- [x] Launch at login
-- [x] Automatic updates
-- [ ] Menu bar widgets
+## Development
 
-## Why does Ice only support macOS 14 and later?
+```sh
+# Type-check every source file
+xcrun swiftc -typecheck -parse-as-library -module-name Ice -swift-version 5 \
+  -target arm64-apple-macosx14.0 $(find Ice -name "*.swift")
 
-Ice uses a number of system APIs that are available starting in macOS 14. As such, there are no plans to support earlier versions of macOS.
+# Search policy regression tests
+Scripts/test-search.sh
+```
 
-## Gallery
+## Known limitations
 
-#### Show hidden menu bar items below the menu bar
+- The settings of upstream Ice are not read. Behavior is fixed at compile time.
+- The Xcode project has only been built from the command line; open it in Xcode with care.
+- Multi-display setups and automatically hidden menu bars have not been tested.
 
-![Ice Bar](https://github.com/user-attachments/assets/f1429589-6186-4e1b-8aef-592219d49b9b)
+## License and attribution
 
-#### Drag-and-drop interface to arrange menu bar items
-
-![Menu Bar Layout](https://github.com/user-attachments/assets/095442ba-f2d0-4bb4-9632-91e26ef8d45b)
-
-#### Customize the menu bar's appearance
-
-![Menu Bar Appearance](https://github.com/user-attachments/assets/8c22c185-c3d2-49bb-971e-e1fc17df04b3)
-
-#### Menu bar item search
-
-![Menu Bar Item Search](https://github.com/user-attachments/assets/d1a7df3a-4989-4077-a0b1-8e7d5a1ba5b8)
-
-#### Custom menu bar item spacing
-
-![Menu Bar Item Spacing](https://github.com/user-attachments/assets/b196aa7e-184a-4d4c-b040-502f4aae40a6)
-
-## License
-
-Ice is available under the [GPL-3.0 license](LICENSE).
+Ice Ultra Lite is a fork of [Ice](https://github.com/jordanbaird/Ice) by Jordan Baird, and is distributed under the same [GPL-3.0 license](LICENSE). The menu bar item management code originates from Ice.
