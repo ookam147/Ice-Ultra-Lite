@@ -7,6 +7,7 @@
 ![Platform](https://img.shields.io/badge/platform-macOS-blue?style=flat-square)
 ![Requirements](https://img.shields.io/badge/requirements-macOS%2014%2B-fa4e49?style=flat-square)
 [![License](https://img.shields.io/badge/license-GPL--3.0-lightgrey?style=flat-square)](LICENSE)
+[![Release](https://img.shields.io/badge/release-v0.11.12-blue?style=flat-square)](https://github.com/ookam147/Ice-Ultra-Lite/releases/latest)
 
 Ice Ultra Lite is a minimal build of [Ice](https://github.com/jordanbaird/Ice) that keeps the menu bar features people actually use every day, and nothing else. It has no settings window, no hotkeys, no automatic updates and no third-party dependencies, so it idles at about **12 MB** of memory on 3 threads with **zero idle wakeups**.
 
