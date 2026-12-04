@@ -68,11 +68,19 @@ By default the app is ad-hoc signed, which macOS treats as a new app after every
 ICE_SIGN_IDENTITY="Apple Development: your@email.com (TEAMID)" python3 Scripts/build-native.py
 ```
 
+### First launch
+
+**Right-click the app and choose Open**, then click **Open** in the dialog. This is only needed once: macOS checks every app downloaded from the internet, and this build is not notarized by Apple.
+
+If the dialog only offers "Move to Trash", run this once in Terminal instead:
+
+```sh
+xattr -dr com.apple.quarantine "/Applications/Ice Ultra Lite.app"
+```
+
 ### Grant Accessibility
 
 Ice needs the Accessibility permission to read and click menu bar items. It asks for it at launch, or you can add *Ice Ultra Lite* under **System Settings → Privacy & Security → Accessibility**.
-
-The app is not notarized. The first time you open a build, macOS may block it; right-click the app and choose **Open**.
 
 ### Coming from Ice
 
